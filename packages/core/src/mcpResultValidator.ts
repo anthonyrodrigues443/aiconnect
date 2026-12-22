@@ -34,9 +34,15 @@ export class ResultValidator implements jsonSchemaValidator {
   // The schema as written comes first: without its formats, a `oneOf` of a date and a time matches both.
   getValidator<T>(schema: JsonSchemaType): JsonSchemaValidator<T> {
     const check = this.asWritten.getValidator<T>(schema);
+    let checkWithoutFormats: JsonSchemaValidator<T> | undefined;
     return (value) => {
       const checked = check(value);
-      return checked.valid ? checked : this.noFormats.getValidator<T>(withoutFormats(schema) as JsonSchemaType)(value);
+      if (checked.valid) {
+        return checked;
+      }
+      // Built once, at the first value the schema as written refuses: Ajv keeps every schema it compiled.
+      checkWithoutFormats ??= this.noFormats.getValidator<T>(withoutFormats(schema) as JsonSchemaType);
+      return checkWithoutFormats(value);
     };
   }
 }

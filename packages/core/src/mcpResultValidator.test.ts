@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
+import { DefaultJsonSchemaValidator } from '@modelcontextprotocol/client/_shims';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
@@ -32,10 +33,13 @@ test('no format refuses a value, wherever the schema holds it', () => {
     $defs: { enum: date },
     properties: {
       list: { items: date }, either: { anyOf: [date, { type: 'null' }], default: null },
-      named: { $ref: '#/$defs/enum' }, enum: date, cover: { type: 'string', format: 'uri' },
+      named: { $ref: '#/$defs/enum' }, enum: date, properties: date, cover: { type: 'string', format: 'uri' },
     },
   };
-  const value = { list: ['soon'], either: 'soon', named: 'soon', enum: 'soon', cover: 'https://shop.example/café.jpg' };
+  const value = {
+    list: ['soon'], either: 'soon', named: 'soon', enum: 'soon', properties: 'soon',
+    cover: 'https://shop.example/café.jpg',
+  };
   assert.equal(new ResultValidator().getValidator(schema)(value).valid, true);
 });
 
@@ -44,12 +48,24 @@ test('a value its schema accepts with the formats passes, where the schema witho
   assert.equal(new ResultValidator().getValidator(schema)('2026-12-23').valid, true);
 });
 
+test('a schema is built once as written and once without its formats, for every value it refuses', (context) => {
+  const built = context.mock.method(DefaultJsonSchemaValidator.prototype, 'getValidator');
+  const check = new ResultValidator().getValidator({ type: 'string', format: 'date' });
+  for (const value of ['soon', 'later', 12]) {
+    check(value);
+  }
+  assert.equal(built.mock.callCount(), 2);
+});
+
 test('every other keyword still refuses, a field of the data named format included', () => {
   const refused = [
     { schema: { type: 'string', format: 'date' }, value: 12 },
     { schema: { properties: { format: { type: 'string' } } }, value: { format: 12 } },
+    { schema: { patternProperties: { format: { type: 'string' } } }, value: { format: 12 } },
+    { schema: { definitions: { format: { type: 'string' } }, $ref: '#/definitions/format' }, value: 12 },
     { schema: { const: { format: 'pdf' } }, value: {} },
     { schema: { enum: [{ format: 'pdf' }] }, value: {} },
+    { schema: { dependentSchemas: { format: { required: ['pages'] } } }, value: { format: 'pdf' } },
     { schema: { dependentRequired: { format: ['pages'] } }, value: { format: 'pdf' } },
     { schema: { dependencies: { format: ['pages'] } }, value: { format: 'pdf' } },
   ];
