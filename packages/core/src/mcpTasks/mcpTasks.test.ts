@@ -156,13 +156,17 @@ test('a call the source never started as a task resumes as null, at once and wit
   assert.equal(server.runs(), 0);
 });
 
-const PAGES = { type: 'object', properties: { pages: { type: 'number' } }, required: ['pages'] };
+const PAGES = {
+  type: 'object',
+  properties: { pages: { type: 'number' }, at: { type: 'string', format: 'date-time' } },
+  required: ['pages'],
+};
 
 test('a task\'s result is checked against the tool\'s output schema, and fails as an ordinary call\'s does',
   async (t) => {
     openTab(t);
     const cases = [
-      { structured: { pages: 12 }, fails: null },
+      { structured: { pages: 12, at: '2026-12-23T19:30:00' }, fails: null },
       { structured: undefined, fails: /has an output schema but did not return structured content/ },
       { structured: { pages: 'twelve' }, fails: /does not match the tool's output schema/ },
     ];
@@ -176,7 +180,7 @@ test('a task\'s result is checked against the tool\'s output schema, and fails a
       if (fails) {
         await assert.rejects(call, fails);
       } else {
-        assert.match(String(await call), /"structuredContent":\{"pages":12\}/);
+        assert.match(String(await call), /"structuredContent":\{"pages":12,"at":"2026-12-23T19:30:00"\}/);
       }
     }
   });
