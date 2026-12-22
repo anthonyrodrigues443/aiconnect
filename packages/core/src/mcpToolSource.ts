@@ -7,7 +7,8 @@
 // visitor signs in or out without a new page calls `authorizationChanged`, so a tool list the server
 // let the client keep is read again for the new login. A server that ended the session the client holds, as a
 // restarted server does, gets a new one: the request it refused is sent once more in that session, and
-// the old connection is closed once its requests settle, so its event stream does not stay open.
+// the old connection is closed once its requests settle. A chat the visitor left holds no event stream of the server
+// (mcpServerStream.ts).
 // A tool call may run for as long as the server works on it: each progress notification the server sends restarts
 // the client's 60 second limit, with no total limit. A call that hears nothing for 60 seconds is cancelled on the
 // server and reads to the model as interrupted with an unknown outcome, since the tool may have acted. A server that
@@ -20,11 +21,12 @@
 // to run and in the record.
 
 import {
-  Client, SdkError, SdkErrorCode, SdkHttpError, StreamableHTTPClientTransport,
+  Client, SdkError, SdkErrorCode, SdkHttpError,
 } from '@modelcontextprotocol/client';
 import { DefaultJsonSchemaValidator } from '@modelcontextprotocol/client/_shims';
 import { APPROVAL_TOKEN_META } from './approvalTokenMeta.ts';
 import { mcpServerConnected } from './mcpAnnouncement.ts';
+import { ServerStream } from './mcpServerStream.ts';
 import { legacyResult, runsAsTask, startTask } from './mcpTasks/legacyTasks.ts';
 import { awaitTask, callOnChannel } from './mcpTasks/modernTasks.ts';
 import { OutputCheck } from './mcpTasks/outputCheck.ts';
@@ -37,6 +39,7 @@ import { INTERRUPTED, toolError } from './toolError.ts';
 import type {
   ToolAnnotations, ToolCallOptions, ToolDefinition, ToolListOptions, ToolResultPart, ToolResumeOptions, ToolSource,
 } from './types.ts';
+import { untilStopped } from './untilStopped.ts';
 
 // The fetch the client sends its requests with, called with the server's address and the request.
 export type McpFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
@@ -61,6 +64,7 @@ const SESSION_NOT_FOUND = 404;
 // of the 2026-07-28 revision that offers tasks gets its tool calls on a task channel of the connection's own.
 interface Connection {
   client: Client;
+  stream: ServerStream;
   hasSession: boolean;
   running: number;
   ended: boolean;
@@ -78,6 +82,7 @@ function sessionEnded(connection: Connection, error: unknown): boolean {
 // to one site. A failure to close a connection the server already forgot leaves nothing for the page to do.
 function closeIfDone(connection: Connection): void {
   if (connection.ended && connection.running === 0) {
+    connection.stream.close();
     connection.client.close().catch(() => {});
     connection.channel?.close().catch(() => {});
   }
@@ -201,18 +206,19 @@ export class McpToolSource implements ToolSource {
   private async connect(): Promise<Connection> {
     const client = new Client(this.clientInfo,
       { versionNegotiation: { mode: 'auto' }, jsonSchemaValidator: this.validator });
-    await client.connect(new StreamableHTTPClientTransport(new URL(this.url), { fetch: this.fetch }));
+    const stream = new ServerStream(new URL(this.url), this.fetch ?? ((input, init) => fetch(input, init)));
+    await client.connect(stream.transport);
     if (this.announces) {
       mcpServerConnected(this.url);
     }
-    return { client, hasSession: Boolean(client.transport?.sessionId), running: 0, ended: false };
+    return { client, stream, hasSession: Boolean(stream.transport.sessionId), running: 0, ended: false };
   }
 
   // Runs a request on the connection. A request the server refused for its session drops that connection, as the
   // transport asks a client to start a new session then, and runs once more on a new one. Requests made at once
   // that get the same 404 share that new connection. A request whose answer a restart cut gets no 404: it fails
   // at the client's timeout of 60 seconds, and the dropped connection is closed once it has.
-  private async request<T>(send: (client: Client) => Promise<T>): Promise<T> {
+  private async request<T>(send: (client: Client, opened: Promise<void>) => Promise<T>): Promise<T> {
     const current = this.connected();
     const connection = await current;
     try {
@@ -229,10 +235,11 @@ export class McpToolSource implements ToolSource {
     }
   }
 
-  private async runOn<T>(connection: Connection, send: (client: Client) => Promise<T>): Promise<T> {
+  private async runOn<T>(connection: Connection,
+    send: (client: Client, opened: Promise<void>) => Promise<T>): Promise<T> {
     connection.running += 1;
     try {
-      return await send(connection.client);
+      return await connection.stream.during((opened) => send(connection.client, opened));
     } finally {
       connection.running -= 1;
       closeIfDone(connection);
@@ -285,17 +292,24 @@ export class McpToolSource implements ToolSource {
     return connection.channel;
   }
 
+  // A tool call as a request, which waits until the server's event stream is open (mcpServerStream.ts). Null when the
+  // server was silent for 60 seconds.
+  private requestCall<T>(send: (client: Client) => Promise<T>, signal?: AbortSignal): Promise<T | null> {
+    return this.request(
+      (client, opened) => unlessSilent(untilStopped(opened, signal).then(() => send(client)), signal),
+    );
+  }
+
   // A call a server of 2025-11-25 runs as a task. Only the request that starts the task runs again on a new session,
   // when the server refused it for its own, and the wait for the result sends no `tools/call`.
   private async asLegacyTask({ params, signal, onTask }: CallPlan): Promise<CallOutcome> {
-    const started = await this.request(
-      (client) => unlessSilent(startTask(client, params, callOptions(signal)), signal),
-    );
+    const started = await this.requestCall((client) => startTask(client, params, callOptions(signal)), signal);
     if (!started || !('task' in started)) {
       return started;
     }
     onTask(started.task.taskId);
-    return legacyResult((await this.connected()).client, started.task, signal);
+    const { client, stream } = await this.connected();
+    return stream.during(() => legacyResult(client, started.task, signal));
   }
 
   // The call as the server runs it: on the task channel, as a task of 2025-11-25, or as an ordinary call.
@@ -307,8 +321,8 @@ export class McpToolSource implements ToolSource {
     if (runsAsTask(connection.client, this.taskSupport.get(plan.name))) {
       return this.checked(plan.name, await this.asLegacyTask(plan));
     }
-    const result = await this.request((client) => unlessSilent(client.callTool(plan.params, callOptions(plan.signal)),
-      plan.signal));
+    const result = await this.requestCall((client) => client.callTool(plan.params, callOptions(plan.signal)),
+      plan.signal);
     return result && { result };
   }
 
@@ -356,14 +370,14 @@ export class McpToolSource implements ToolSource {
   private async resumeHeld(name: string, callId: string, taskId: string,
     { signal, images = false }: ToolResumeOptions): Promise<string | ToolResultPart[]> {
     const connection = await this.connected();
-    const { client } = connection;
+    const { client, stream } = connection;
     const task = resumedTask(taskId);
     const outcome = await this.tracked(callId, signal, async () => {
       if (offersTasks(client)) {
         return this.checked(name, await awaitTask(this.channelOf(connection), task, signal));
       }
       const legacy = client.getServerCapabilities()?.tasks !== undefined;
-      return legacy ? this.checked(name, await legacyResult(client, task, signal)) : null;
+      return legacy ? this.checked(name, await stream.during(() => legacyResult(client, task, signal))) : null;
     });
     return readOutcome(outcome, images);
   }

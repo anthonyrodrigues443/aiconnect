@@ -26,6 +26,15 @@ function openTab(t: Context): Map<string, string> {
   return values;
 }
 
+// A tab whose visitor looks at another one, with the client's clock mocked.
+function openLeftTab(t: Context): void {
+  openTab(t);
+  Object.assign(globalThis, { document: Object.assign(new EventTarget(), { visibilityState: 'hidden' }) });
+  t.after(() => Reflect.deleteProperty(globalThis, 'document'));
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+}
+
 async function sourceOn(url: string): Promise<McpToolSource> {
   const source = new McpToolSource(url);
   await source.listTools();
@@ -41,6 +50,9 @@ async function arrived(): Promise<void> {
     await new Promise((resolve) => setImmediate(resolve));
   }
 }
+
+// The server's own event stream, open and without an event.
+const quietStream = () => new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
 
 // The reason a chat that leaves the page stops its answer with: not the visitor's Stop.
 const leftPage = () => new Error('The chat left the page');
@@ -147,6 +159,55 @@ test('a 2025-11-25 server with sessions resumes a page\'s call as interrupted, s
     assert.equal(await after.resume('report', 'c1'), INTERRUPTED);
     assert.equal(server.runs(), 1);
   });
+
+test('the wait for a 2025-11-25 task holds the server\'s event stream in a tab the visitor left', {
+  timeout: 10_000,
+}, async (t) => {
+  openLeftTab(t);
+  const server = sessionedLegacyTaskServer();
+  const sent: RequestInit[] = [];
+  const source = new McpToolSource(await listening(server.http, t), 'shop', {
+    fetch: (input, init) => {
+      sent.push(init!);
+      return init!.method === 'GET' ? Promise.resolve(quietStream()) : fetch(input, init);
+    },
+  });
+  await source.listTools();
+  const waiting = async (count: number) => {
+    while (sent.filter(({ body }) => String(body).includes('tasks/result')).length < count) {
+      t.signal.throwIfAborted();
+      await arrived();
+    }
+    mock.timers.tick(20_000);
+    assert.deepEqual(sent.filter(({ method }) => method === 'GET').map(({ signal }) => signal?.aborted), [false]);
+  };
+  const page = new AbortController();
+  const left = source.callTool('report', {}, { callId: 'c1', signal: page.signal });
+  await waiting(1);
+  page.abort(leftPage());
+  await assert.rejects(left);
+  const resumed = source.resume('report', 'c1', { signal: pageLeftAtEnd(t) });
+  await waiting(2);
+  void resumed?.catch(() => {});
+});
+
+test('a call that starts a 2025-11-25 task waits until the server\'s event stream is open again', async (t) => {
+  openLeftTab(t);
+  const server = sessionedLegacyTaskServer();
+  const answered = Promise.withResolvers<Response>();
+  const streams = [Promise.resolve(quietStream()), answered.promise];
+  const source = new McpToolSource(await listening(server.http, t), 'shop', {
+    fetch: (input, init) => (init!.method === 'GET' ? streams.shift()! : fetch(input, init)),
+  });
+  await source.listTools();
+  mock.timers.tick(15_000);
+  mock.timers.reset();
+  void source.callTool('report', {}, { callId: 'c1', signal: pageLeftAtEnd(t) }).catch(() => {});
+  await settle();
+  assert.equal(server.runs(), 0);
+  answered.resolve(quietStream());
+  await server.created;
+});
 
 test('a call the source never started as a task resumes as null, at once and with no request', async (t) => {
   openTab(t);
