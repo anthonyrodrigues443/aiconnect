@@ -11,16 +11,17 @@
 
 export type TableAlign = 'left' | 'center' | 'right' | null;
 
-export interface TableSource {
+export interface TableOpening {
   align: TableAlign[];
   header: string[];
-  // Every row has as many cells as the header: a short row is padded, a long one cut.
-  rows: string[][];
-  // How many cells the last body row holds before it is padded, at most the header's: while the answer streams,
-  // the last of them is the cell being written.
-  lastRowCells: number;
-  // The lines the table takes, from its header on.
-  taken: number;
+}
+
+export interface TableRow {
+  // As many cells as the header: a short row is padded, a long one cut.
+  cells: string[];
+  // How many cells the row holds before it is padded, at most the header's: while the answer streams, the last of
+  // them is the cell being written.
+  written: number;
 }
 
 const DELIMITER_CELL = /^(:)?-+(:)?$/;
@@ -138,32 +139,24 @@ export function delimiterAlignments(line: string): TableAlign[] | null {
   return align.length > 0 && align.every((one) => one !== undefined) ? align as TableAlign[] : null;
 }
 
-function fitted(cells: string[], width: number): string[] {
-  return Array.from({ length: width }, (_, column) => cells[column] ?? '');
-}
-
-/**
- * The table that opens at `lines[at]`, or null. A body row is a line with a pipe in it, and the table ends at
- * the first line without one, at a blank line, and at a line that `endsTable` says opens another block.
- */
-export function readTable(lines: string[], at: number, endsTable: (line: string) => boolean): TableSource | null {
+/** The table that the header `lines[at]` and the delimiter row under it open, or null. */
+export function openingAt(lines: string[], at: number): TableOpening | null {
   const header = lines[at];
   const delimiter = lines[at + 1];
   const align = header.includes('|') && delimiter !== undefined ? delimiterAlignments(delimiter) : null;
   const names = align ? splitRow(header) : [];
-  if (!align || names.length !== align.length) {
+  return align && names.length === align.length ? { align, header: names } : null;
+}
+
+/** The body row `line` holds in a table of `width` columns, or null for a line without a pipe, which ends the table. */
+export function rowOf(line: string, width: number): TableRow | null {
+  if (!line.includes('|')) {
     return null;
   }
-  const rows: string[][] = [];
-  let lastRowCells = 0;
-  let end = at + 2;
-  while (end < lines.length && lines[end].includes('|') && !endsTable(lines[end])) {
-    const cells = splitRow(lines[end]);
-    rows.push(fitted(cells, align.length));
-    lastRowCells = Math.min(cells.length, align.length);
-    end += 1;
-  }
-  return { align, header: names, rows, lastRowCells, taken: end - at };
+  const cells = splitRow(line);
+  return {
+    cells: Array.from({ length: width }, (_, column) => cells[column] ?? ''), written: Math.min(cells.length, width),
+  };
 }
 
 /**

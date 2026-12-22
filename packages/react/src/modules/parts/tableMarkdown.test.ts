@@ -108,6 +108,7 @@ test('a table ends at a blank line, at a line without a pipe and at another bloc
   assert.deepEqual(kinds('| A |\n|---|\n| 1 |\n\n| 2 |'), ['table', 'paragraph']);
   assert.deepEqual(kinds('| A |\n|---|\n| 1 |\nThanks for asking.'), ['table', 'paragraph']);
   assert.deepEqual(kinds('| A |\n|---|\n| 1 |\n- next\n# Heading\n> quote'), ['table', 'list', 'heading', 'quote']);
+  assert.deepEqual(kinds('| A |\n|---|\n| 1 |\n- 2 | 3'), ['table', 'list']);
   assert.equal(table('| A |\n|---|\n| 1 |\nThanks.').rows.length, 1);
 });
 
@@ -204,6 +205,7 @@ test('a table and a quotation take the direction of their first letter, or none 
   assert.equal(table('| שם | מחיר |\n|---|---|\n| ספר | 12 |').dir, 'rtl');
   assert.equal(table('| الاسم | السعر |\n|---|---|\n| كتاب | 12 |').dir, 'rtl');
   assert.equal(table('| Name | מחיר |\n|---|---|\n| Piranesi | 12 |').dir, 'ltr');
+  assert.equal(table('| 1 | 2 |\n|---|---|\n| 3 | 4 |\n| ספר | 12 |').dir, 'rtl');
   assert.equal('dir' in table('| 1 | 2 |\n|---|---|\n| 3 | 4 |'), false);
   const [quote] = answerBlocks('> - פריט ראשון\n> - Item');
   assert.equal(quote.kind === 'quote' && quote.dir, 'rtl');

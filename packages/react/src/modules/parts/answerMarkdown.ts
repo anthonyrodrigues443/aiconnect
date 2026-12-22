@@ -20,9 +20,9 @@ import { inlineRuns, joinLine } from './answerInline.ts';
 import type { InlineRun } from './answerInline.ts';
 import { addItemLine, addListItem, listItem } from './answerList.ts';
 import type { OpenItem } from './answerList.ts';
-import { readTable, waitsForTable } from './tableMarkdown.ts';
-import type { TableAlign, TableSource } from './tableMarkdown.ts';
-import { withDirection } from './textDirection.ts';
+import { openingAt, rowOf, waitsForTable } from './tableMarkdown.ts';
+import type { TableAlign } from './tableMarkdown.ts';
+import { firstStrongDirection, runsText, withDirection } from './textDirection.ts';
 
 /** A list item: its words, and the blocks written under them, the lists nested in it and the paragraphs after them. */
 export interface ListItem {
@@ -121,11 +121,17 @@ function addLine(state: LinesState, line: string, above: string): void {
   blocks.push({ kind: 'paragraph', runs: inlineRuns(line) });
 }
 
+/** Gives `read(part)`, or what it gave for the same item of a list or the same row of a table before. */
+export type ReadPart = <Part extends object>(part: Part, read: (part: Part) => Part) => Part;
+
 // The blocks with every link the guards do not allow turned back into its words, inside bold and
 // italic text too. The words keep their own bold, italic and code. A link's words go through the same check,
 // so the result holds whatever reading made the blocks. The cells of a table and the blocks of a quotation go
-// through it as a paragraph does.
-export function keepAllowedLinks(blocks: AnswerBlock[], allowed: (href: string) => boolean): AnswerBlock[] {
+// through it as a paragraph does. A streaming answer passes `once`, so the items and the rows above the last lines
+// are not checked again at every piece (createAnswerReader in answerReading.ts).
+export function keepAllowedLinks(
+  blocks: AnswerBlock[], allowed: (href: string) => boolean, once: ReadPart = (part, read) => read(part),
+): AnswerBlock[] {
   const runs = (items: InlineRun[]): InlineRun[] => items.flatMap((run): InlineRun[] => {
     if (run.kind === 'strong' || run.kind === 'em' || (run.kind === 'link' && allowed(run.href))) {
       return [{ ...run, runs: runs(run.runs) }];
@@ -142,9 +148,9 @@ export function keepAllowedLinks(blocks: AnswerBlock[], allowed: (href: string) 
       case 'rule':
         return block;
       case 'list':
-        return { ...block, items: block.items.map(item) };
+        return { ...block, items: block.items.map((one) => once(one, item)) };
       case 'table':
-        return { ...block, header: row(block.header), rows: block.rows.map(row) };
+        return { ...block, header: row(block.header), rows: block.rows.map((one) => once(one, row)) };
       case 'quote':
         return { ...block, blocks: keepAllowedLinks(block.blocks, allowed) };
       default:
@@ -196,29 +202,43 @@ function closeCode(code: OpenCode): void {
   code.block.text = code.lines.join('\n').trimEnd();
 }
 
-function tableBlock(source: TableSource): AnswerBlock {
-  const cells = (row: string[]): InlineRun[][] => row.map(inlineRuns);
-  return withDirection({
-    kind: 'table',
-    align: source.align,
-    header: cells(source.header),
-    rows: source.rows.map(cells),
-    lastRowCells: source.lastRowCells,
-  });
-}
-
 // A line that opens a block of its own, so it ends the table above it.
 function opensBlock(line: string): boolean {
   return FENCE.test(line) || QUOTE.test(line) || HEADING.test(line) || RULE.test(line) || listItem(line) !== null;
 }
 
-// Adds the table that opens at `lines[at]`, if one does, and returns the lines it took.
-function addTable(blocks: AnswerBlock[], lines: string[], at: number): number {
-  const source = opensBlock(lines[at]) ? null : readTable(lines, at, opensBlock);
-  if (source) {
-    blocks.push(tableBlock(source));
+type TableBlock = Extract<AnswerBlock, { kind: 'table' }>;
+
+// Adds the table that opens at `lines[at]`, if one does, and returns it. It takes its header and its delimiter
+// row, and the lines after them join it as rows (addRow).
+function addTable(blocks: AnswerBlock[], lines: string[], at: number): TableBlock | null {
+  const opening = opensBlock(lines[at]) ? null : openingAt(lines, at);
+  if (!opening) {
+    return null;
   }
-  return source?.taken ?? 0;
+  const { align, header } = opening;
+  const table: TableBlock = withDirection({
+    kind: 'table', align, header: header.map(inlineRuns), rows: [], lastRowCells: 0,
+  });
+  blocks.push(table);
+  return table;
+}
+
+// Adds a line to the table right above it and returns whether it is a row: a line with a pipe that opens no other
+// block. A table that has no direction yet takes that of the first row with a letter.
+function addRow(table: TableBlock, line: string): boolean {
+  const row = opensBlock(line) ? null : rowOf(line, table.align.length);
+  if (!row) {
+    return false;
+  }
+  const cells = row.cells.map(inlineRuns);
+  table.rows.push(cells);
+  table.lastRowCells = row.written;
+  const dir = table.dir ?? firstStrongDirection(cells.map(runsText).join(' '));
+  if (dir) {
+    table.dir = dir;
+  }
+  return true;
 }
 
 interface Reading {
@@ -252,10 +272,41 @@ function endsInPartialMark(lines: string[]): boolean {
   return PARTIAL_FENCE.test(last) || PARTIAL_RULE.test(last) || waitsForTable(lines);
 }
 
-/** Where a block starts: its line, and whether a blank line or the start of the text came right before it. */
-export interface BlockStart {
+/** A block that grows by an item or a row, and so may be read again from its last ones. */
+export type GrowingBlock = Extract<AnswerBlock, { kind: 'list' | 'table' }>;
+
+/** What a list or a table held before one of its lines: how many items or rows, and its direction. */
+interface Held {
+  size: number;
+  dir?: 'rtl' | 'ltr';
+}
+
+function heldBy(block: AnswerBlock | undefined): Held | undefined {
+  if (block?.kind !== 'list' && block?.kind !== 'table') {
+    return undefined;
+  }
+  return { size: (block.kind === 'list' ? block.items : block.rows).length, dir: block.dir };
+}
+
+/** A copy of a list or a table as it was when it held `held`, which a reading may add to. */
+export function partOf(block: GrowingBlock, held = heldBy(block)): GrowingBlock {
+  const part = block.kind === 'list'
+    ? { ...block, items: block.items.slice(0, held?.size) }
+    : { ...block, rows: block.rows.slice(0, held?.size) };
+  if (!held?.dir) {
+    delete part.dir;
+  }
+  return part;
+}
+
+/** A line a later reading may start from: one that opens a block, an outermost item of a list or a row of a table. */
+export interface ReadingStart {
   line: number;
+  // Whether a blank line, or the start of the text, came right before the line.
   afterBlank: boolean;
+  // How many blocks end before the line, and what the list or the table after them held, for one of its lines.
+  settled: number;
+  held?: Held;
 }
 
 interface LinesState {
@@ -263,12 +314,15 @@ interface LinesState {
   blocks: AnswerBlock[];
   afterBlank: boolean;
   code: OpenCode | null;
+  // The table right above, which the next line may add a row to.
+  table: TableBlock | null;
   // The list items a line may still join (answerList.ts).
   open: OpenItem[];
 }
 
-// Reads the line at `at` into the blocks and returns how many lines it took. A table or a quotation takes the
-// lines that follow it too. A line that starts with a pipe at the end of a streaming answer waits.
+// Reads the line at `at` into the blocks and returns how many lines it took. A quotation takes the lines that
+// follow it too, and a table's header its delimiter row. A line that starts with a pipe at the end of a streaming
+// answer waits.
 function readLine(state: LinesState, at: number): number {
   const { lines, streaming } = state.reading;
   const line = lines[at];
@@ -276,6 +330,10 @@ function readLine(state: LinesState, at: number): number {
     state.code = addCodeLine(state.code, line);
     return 1;
   }
+  if (state.table && addRow(state.table, line)) {
+    return 1;
+  }
+  state.table = null;
   state.code = openCode(line, state.blocks);
   if (state.code) {
     return 1;
@@ -284,7 +342,9 @@ function readLine(state: LinesState, at: number): number {
     state.afterBlank = true;
     return 1;
   }
-  const taken = addQuote(state.blocks, state.reading, at) || addTable(state.blocks, lines, at);
+  const quoted = addQuote(state.blocks, state.reading, at);
+  state.table = quoted === 0 ? addTable(state.blocks, lines, at) : null;
+  const taken = state.table ? 2 : quoted;
   if (taken === 0 && streaming && at === lines.length - 1 && TABLE_ROW.test(line)) {
     return 1;
   }
@@ -295,28 +355,38 @@ function readLine(state: LinesState, at: number): number {
   return Math.max(taken, 1);
 }
 
-/** The blocks read from `lines`, after the blocks `above` that the lines before them made, and where each starts. */
+/** The blocks read from `lines`, after the blocks `above` that the lines before them made, and where to read again. */
 export interface LinesReading {
   blocks: AnswerBlock[];
-  // The start of each block after `above`, by its line in `lines`.
-  starts: BlockStart[];
+  starts: ReadingStart[];
 }
 
 /**
- * Reads `lines` after the blocks `above`, which the reading leaves as they are: the first line starts a block,
- * `afterBlank` says whether a blank line came before it. A reading of the whole text has no blocks above.
+ * Reads `lines` after the blocks `above`, which the reading leaves as they are: the first line starts a block, or
+ * adds an item or a row to the list or the table `growing`, and `afterBlank` says whether a blank line came before
+ * it. A reading of the whole text has no blocks above.
  */
-export function readLines(reading: Reading, above: AnswerBlock[] = [], afterBlank = true): LinesReading {
+export function readLines(
+  reading: Reading, above: AnswerBlock[] = [], afterBlank = true, growing?: GrowingBlock,
+): LinesReading {
   const { streaming } = reading;
   const lines = streaming && endsInPartialMark(reading.lines) ? reading.lines.slice(0, -1) : reading.lines;
-  const state: LinesState = { reading: { ...reading, lines }, blocks: [...above], afterBlank, code: null, open: [] };
-  const starts: BlockStart[] = [];
+  const grown = growing && partOf(growing);
+  const state: LinesState = {
+    reading: { ...reading, lines }, blocks: grown ? [...above, grown] : [...above], afterBlank, code: null,
+    table: grown?.kind === 'table' ? grown : null, open: [],
+  };
+  const starts: ReadingStart[] = [];
   for (let at = 0; at < lines.length;) {
     const count = state.blocks.length;
+    const last = state.blocks.at(-1);
+    const held = heldBy(last);
     const start = { line: at, afterBlank: state.afterBlank };
     at += readLine(state, at);
     if (state.blocks.length > count) {
-      starts.push(start);
+      starts.push({ ...start, settled: count });
+    } else if (held && heldBy(last)?.size !== held.size) {
+      starts.push({ ...start, settled: count - 1, held });
     }
   }
   if (state.code) {

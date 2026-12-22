@@ -5,6 +5,7 @@
 // `dir="auto"` on its text, so a Latin title inside a Hebrew column does not move its column; the table itself
 // names the direction of its first letter, which a cell's own `dir` would otherwise hide from `auto`.
 
+import { memo } from 'react';
 import type { ReactNode } from 'react';
 import type { InlineRun } from './answerInline.ts';
 import { Runs } from './AnswerRuns.tsx';
@@ -22,6 +23,27 @@ export interface AnswerTableProps {
 function Cell({ runs, caret }: { runs: InlineRun[]; caret: ReactNode }) {
   return <span className="aic-cell-text" dir="auto"><Runs runs={runs} caret={caret} /></span>;
 }
+
+interface RowProps {
+  cells: InlineRun[][];
+  align: TableAlign[];
+  caret: ReactNode;
+  // The column the caret goes in, for the row being written.
+  caretColumn?: number;
+}
+
+// A row keeps its object as a block does, so memo skips the rows above the last lines, which each piece reads again.
+const Row = memo(function Row({ cells, align, caret, caretColumn }: RowProps) {
+  return (
+    <tr>
+      {cells.map((runs, column) => (
+        <td key={column} data-align={align[column] ?? undefined}>
+          <Cell runs={runs} caret={column === caretColumn ? caret : null} />
+        </td>
+      ))}
+    </tr>
+  );
+});
 
 export function AnswerTable({ align, header, rows, lastRowCells, dir, caret }: AnswerTableProps) {
   const lastColumn = header.length - 1;
@@ -41,14 +63,9 @@ export function AnswerTable({ align, header, rows, lastRowCells, dir, caret }: A
         </thead>
         {rows.length > 0 ? (
           <tbody>
-            {rows.map((row, line) => (
-              <tr key={line}>
-                {row.map((runs, column) => (
-                  <td key={column} data-align={align[column] ?? undefined}>
-                    <Cell runs={runs} caret={line === lastRow && column === writtenColumn ? caret : null} />
-                  </td>
-                ))}
-              </tr>
+            {rows.map((row, line) => (line === lastRow
+              ? <Row key={line} cells={row} align={align} caret={caret} caretColumn={writtenColumn} />
+              : <Row key={line} cells={row} align={align} caret={null} />
             ))}
           </tbody>
         ) : null}

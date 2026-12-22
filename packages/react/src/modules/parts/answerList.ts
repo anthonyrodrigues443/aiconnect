@@ -7,8 +7,8 @@
 // A line that is not an item joins an item too: right under it (a lazy continuation line in CommonMark), or after
 // a blank line when indented to the column of the item's words. After a blank line, a line indented to the words of
 // an outer item ends the lists inside it and goes on as a paragraph of that item. The columns of the open items
-// belong to the reading, which rereads a list from its first item when the stream resumes, so they are never
-// carried from a reading before.
+// belong to the reading, which rereads a list from one of its outermost items when the stream resumes, so they are
+// never carried from a reading before.
 
 import { inlineRuns, joinLine } from './answerInline.ts';
 import type { AnswerBlock, ListItem } from './answerMarkdown.ts';

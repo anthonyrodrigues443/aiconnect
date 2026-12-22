@@ -2,11 +2,12 @@
 // tables and quotations, with the cyan caret at the end of the text while more is coming. Only the links the
 // conversation's guards allow are drawn, and those to other sites open in a new tab. A safe answer that
 // replaced what a guard stopped is marked, for the site's styles. Each piece of the stream reads the answer
-// again only from its last blocks (answerReading.ts), and a block that did not change is not drawn again.
+// again only from its last blocks, or from the last items or rows of a list or a table (answerReading.ts), and
+// the blocks, items and rows before them are not drawn again.
 
 import { memo, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { AnswerBlock } from './answerMarkdown.ts';
+import type { AnswerBlock, ListItem } from './answerMarkdown.ts';
 import { createAnswerReader } from './answerReading.ts';
 import { AnswerCode } from './AnswerCode.tsx';
 import { Runs } from './AnswerRuns.tsx';
@@ -50,21 +51,25 @@ const Block = memo(function Block({ block, caret }: { block: AnswerBlock; caret:
 // punctuation at its end without moving that column. The lists and paragraphs written under an item's words are
 // drawn inside the item, and the caret follows the last of them.
 function AnswerList({ block, caret }: { block: ListBlock; caret: ReactNode }) {
-  const items = block.items.map(({ runs, blocks }, index) => {
-    const itemCaret = index === block.items.length - 1 ? caret : null;
-    return (
-      <li key={index}>
-        <bdi><Runs runs={runs} caret={blocks ? null : itemCaret} /></bdi>
-        {blocks?.map((inner, at) => (
-          <Block key={at} block={inner} caret={at === blocks.length - 1 ? itemCaret : null} />
-        ))}
-      </li>
-    );
-  });
+  const items = block.items.map((item, index) => (
+    <Item key={index} item={item} caret={index === block.items.length - 1 ? caret : null} />
+  ));
   return block.ordered
     ? <ol dir={block.dir} start={block.start}>{items}</ol>
     : <ul dir={block.dir}>{items}</ul>;
 }
+
+// An item keeps its object as a block does, so memo skips the items above the last lines, which each piece reads again.
+const Item = memo(function Item({ item: { runs, blocks }, caret }: { item: ListItem; caret: ReactNode }) {
+  return (
+    <li>
+      <bdi><Runs runs={runs} caret={blocks ? null : caret} /></bdi>
+      {blocks?.map((inner, at) => (
+        <Block key={at} block={inner} caret={at === blocks.length - 1 ? caret : null} />
+      ))}
+    </li>
+  );
+});
 
 export interface AnswerTextProps {
   text: string;

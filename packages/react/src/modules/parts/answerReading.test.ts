@@ -1,9 +1,11 @@
 // The reading of a streaming answer from where its text can still change: at every piece it gives the blocks the
-// whole reading gives, keeps the blocks before its end as they were, and reads a new answer whole.
+// whole reading gives, keeps the blocks, the items and the rows before its end as they were, and reads a new answer
+// whole.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { answerBlocks, keepAllowedLinks } from './answerMarkdown.ts';
+import type { AnswerBlock } from './answerMarkdown.ts';
 import { createAnswerReader, readAnswer } from './answerReading.ts';
 import type { AnswerReading } from './answerReading.ts';
 
@@ -48,6 +50,17 @@ const ANSWERS = [
   // a table and at the end.
   '12 Marina Road\\\nVictoria Island\\\n  Lagos\n\n- Ship to:\\\n  14 Allen Avenue\\\nIkeja\n  - **Gate 2**\\\n'
     + '    Bay 4\n\nPaid\\\\\nin full\\\n| A |\n|---|\n| 1 |\n\nEnd\\',
+  // Lists longer than the lines a reading reads again, whose items hold lists, paragraphs and lines of their own, come
+  // after blank lines, change the kind of the list, or bring its first letter.
+  '7. a\n8. b\n   - c\n   - d\n\n     e\n9. f\nlazy\n\n10. g\n\n    h\n'
+    + '- i\n- j\n\n- k\n  1. l\n- m\n1. n\n2. o\n3. p',
+  '- 1\n- 2\n- <br>\n- *3*\n- <br>שלום\n- four\n- five\n- six\n\nEnd\n\n- seven\n- eight\n- nine\n- ten',
+  // Tables longer than those lines: rows with too few or too many cells, a header with no letter, a delimiter row
+  // among the rows, and each line that ends a table.
+  '| A | B |\n|---|---|\n| 1 | 2 |\n| 3 |\n| 4 | 5 | 6 |\n|---|---|\n| 7 | \x608|9\x60 |\nno pipe\n'
+    + '| C |\n|---|\n| 1 |\n| 2 |\n| 3 |\n- | d',
+  '| 1 | 2 |\n|:-:|--:|\n| 3 | 4 |\n| <br> | 5 |\n| <br>שלום | 6 |\n| seven | 8 |\n| 9 | 10 |\n>\n'
+    + '| 11 | 12 |\n| 13 | 14 |',
 ];
 
 function freeze(value: unknown): void {
@@ -57,8 +70,8 @@ function freeze(value: unknown): void {
   }
 }
 
-// Streams `answer` in pieces of `size` characters and checks each reading against the whole reading. The blocks
-// a reading settles are frozen, so a later reading that changed one would throw.
+// Streams `answer` in pieces of `size` characters and checks each reading against the whole reading. The blocks,
+// the items and the rows a reading settles are frozen, so a later reading that changed one would throw.
 function streamAndCompare(answer: string, size: number): AnswerReading {
   let reading: AnswerReading | undefined;
   for (let end = size; end < answer.length + size; end += size) {
@@ -66,6 +79,7 @@ function streamAndCompare(answer: string, size: number): AnswerReading {
     reading = readAnswer(text, true, reading);
     assert.deepEqual(reading.blocks, answerBlocks(text, true), `${JSON.stringify(text)} in pieces of ${size}`);
     reading.blocks.slice(0, reading.settled).forEach(freeze);
+    freeze(reading.growing);
   }
   const done = readAnswer(answer, false, reading);
   assert.deepEqual(done.blocks, answerBlocks(answer, false));
@@ -102,6 +116,26 @@ test('a long answer is read again only from its last blocks', () => {
   assert.ok(longest < 200, `read again ${longest} characters at most`);
 });
 
+// A list or a table is one block however long it is. Read again whole at every piece, one of 40 KB in pieces of 4
+// characters cost seconds.
+test('a long list or table is read again only from its last items or rows', () => {
+  const lines = (line: (index: number) => string) => Array.from({ length: 200 }, (_, index) => line(index)).join('\n');
+  const answers = {
+    bullets: lines((index) => `- Book ${index} by [its author](https://example.com/${index})`),
+    steps: lines((index) => `${index + 1}. Step ${index}\n   - a detail\n\n     and a paragraph`),
+    table: `| Book | Price |\n|---|---|\n${lines((index) => `| [Book ${index}](https://example.com/${index}) | 12 |`)}`,
+  };
+  for (const [kind, answer] of Object.entries(answers)) {
+    let reading: AnswerReading | undefined;
+    let longest = 0;
+    for (let end = 4; end <= answer.length; end += 4) {
+      reading = readAnswer(answer.slice(0, end), true, reading);
+      longest = Math.max(longest, end - reading.offset);
+    }
+    assert.ok(longest < 250, `${kind}: read again ${longest} characters at most`);
+  }
+});
+
 test('a text that does not continue the one read before is read whole, as a new answer', () => {
   const first = readAnswer('First answer.\n\n- one\n- two\n\nMore words\n', true);
   const second = readAnswer('Second', true, first);
@@ -125,6 +159,26 @@ test('the reader keeps a block it drew while the links it allows stay the same',
   const none = read(`${text}more`, true, () => false);
   assert.ok(!JSON.stringify(none).includes('"kind":"link"'));
   assert.notEqual(none[0], first[0]);
+});
+
+test('the reader keeps the items and the rows it drew of the list or the table still being written', () => {
+  const allowed = (href: string) => href.startsWith('https://example.com/');
+  const texts = [
+    '- [a](https://example.com/a)\n- [b](https://evil.example/b)\n- c\n- d\n- e\n- f',
+    '| A |\n|---|\n| [a](https://example.com/a) |\n| [b](https://evil.example/b) |\n| c |\n| d |\n| e |\n| f',
+  ];
+  const parts = ([block]: AnswerBlock[]) => {
+    assert.ok(block.kind === 'list' || block.kind === 'table');
+    return block.kind === 'list' ? block.items : block.rows;
+  };
+  for (const text of texts) {
+    const read = createAnswerReader();
+    const first = parts(read(text, true, allowed));
+    const second = parts(read(`${text}g`, true, allowed));
+    // The one with the refused link is checked again, and the last three lines are read again.
+    assert.deepEqual(first.map((part, at) => part === second[at]), [true, false, true, false, false, false]);
+    assert.deepEqual(second, parts(keepAllowedLinks(answerBlocks(`${text}g`, true), allowed)));
+  }
 });
 
 test('a block with a link the guard refused is checked again, since a tool may allow the link later', () => {
