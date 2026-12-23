@@ -31,17 +31,28 @@ export class ResultValidator implements jsonSchemaValidator {
   // A validator of its own, since Ajv answers a schema that has an `$id` with the one it first compiled under it.
   private readonly noFormats = new DefaultJsonSchemaValidator();
 
-  // The schema as written comes first: without its formats, a `oneOf` of a date and a time matches both.
+  // The check of each schema, by the schema's text, since Ajv keeps every schema it compiled. A task's result asks for
+  // its check again each time (mcpTasks/outputCheck.ts), and each reading of the tool list gives new objects.
+  private readonly checks = new Map<string, JsonSchemaValidator<unknown>>();
+
   getValidator<T>(schema: JsonSchemaType): JsonSchemaValidator<T> {
-    const check = this.asWritten.getValidator<T>(schema);
-    let checkWithoutFormats: JsonSchemaValidator<T> | undefined;
+    const text = JSON.stringify(schema);
+    const check = this.checks.get(text) ?? this.newCheck(schema);
+    this.checks.set(text, check);
+    return check as JsonSchemaValidator<T>;
+  }
+
+  // The schema as written comes first: without its formats, a `oneOf` of a date and a time matches both.
+  private newCheck(schema: JsonSchemaType): JsonSchemaValidator<unknown> {
+    const check = this.asWritten.getValidator(schema);
+    let checkWithoutFormats: JsonSchemaValidator<unknown> | undefined;
     return (value) => {
       const checked = check(value);
       if (checked.valid) {
         return checked;
       }
-      // Built once, at the first value the schema as written refuses: Ajv keeps every schema it compiled.
-      checkWithoutFormats ??= this.noFormats.getValidator<T>(withoutFormats(schema) as JsonSchemaType);
+      // Built once, at the first value the schema as written refuses.
+      checkWithoutFormats ??= this.noFormats.getValidator(withoutFormats(schema) as JsonSchemaType);
       return checkWithoutFormats(value);
     };
   }

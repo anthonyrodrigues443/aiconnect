@@ -6,6 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { ResultValidator } from './mcpResultValidator.ts';
+import { OutputCheck } from './mcpTasks/outputCheck.ts';
 import { listening } from './mcpTasks/taskServers.testing.ts';
 import { McpToolSource } from './mcpToolSource.ts';
 
@@ -51,8 +52,21 @@ test('a value its schema accepts with the formats passes, where the schema witho
 test('a schema is built once as written and once without its formats, for every value it refuses', (context) => {
   const built = context.mock.method(DefaultJsonSchemaValidator.prototype, 'getValidator');
   const check = new ResultValidator().getValidator({ type: 'string', format: 'date' });
+  check('2026-12-23');
+  assert.equal(built.mock.callCount(), 1);
   for (const value of ['soon', 'later', 12]) {
     check(value);
+  }
+  assert.equal(built.mock.callCount(), 2);
+});
+
+test('a task\'s results, and a tool list read again, build it no second time', (context) => {
+  const built = context.mock.method(DefaultJsonSchemaValidator.prototype, 'getValidator');
+  const output = new OutputCheck(new ResultValidator());
+  for (const on of ['soon', 'later', 'never']) {
+    const properties = { on: { type: 'string', format: 'date' } };
+    output.remember([{ name: 'book', inputSchema: { type: 'object' }, outputSchema: { type: 'object', properties } }]);
+    output.check('book', { content: [], structuredContent: { on } });
   }
   assert.equal(built.mock.callCount(), 2);
 });
@@ -73,4 +87,5 @@ test('every other keyword still refuses, a field of the data named format includ
   for (const { schema, value } of refused) {
     assert.equal(validator.getValidator(schema)(value).valid, false, JSON.stringify(schema));
   }
+  assert.equal(validator.getValidator({ type: 'number' })(12).valid, true, 'each schema has a check of its own');
 });
