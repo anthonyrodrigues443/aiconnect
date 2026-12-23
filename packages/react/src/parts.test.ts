@@ -206,6 +206,20 @@ test('while the answer streams, the caret sits in the cell being written, and ha
   assert.doesNotMatch(drawAnswer('Plans:\n| Name | Price |', true), /Name|\|/);
 });
 
+test('while a list or a table streams, only its last item or row holds the caret', () => {
+  const caret = '<span class="aic-caret" aria-hidden="true"></span>';
+  const list = drawAnswer('- Piranesi\n- Gilead', true);
+  assert.ok(list.includes(`<li><bdi>Piranesi</bdi></li><li><bdi>Gilead${caret}</bdi></li>`), list);
+  const nested = drawAnswer('- Calm\n- Funny\n  - Emma', true);
+  assert.ok(nested.includes(`<li><bdi>Funny</bdi><ul dir="ltr"><li><bdi>Emma${caret}</bdi></li></ul></li>`), nested);
+  assert.equal(nested.split('aic-caret').length - 1, 1);
+  const blocks = drawAnswer('- Calm\n  - Emma\n\n  Read it', true);
+  assert.ok(blocks.includes(`<li><bdi>Emma</bdi></li></ul><p>Read it${caret}</p></li>`), blocks);
+  const cell = (text: string) => `<tr><td><span class="aic-cell-text" dir="auto">${text}</span></td></tr>`;
+  const table = drawAnswer('| Title |\n|---|\n| Piranesi |\n| Gilead |', true);
+  assert.ok(table.includes(`<tbody>${cell('Piranesi')}${cell(`Gilead${caret}`)}</tbody>`), table);
+});
+
 test('a Hebrew table and a quotation of a list name their direction, and a Latin title keeps to its cell', () => {
   const page = drawAnswer('| ספר | מחיר |\n|---|---|\n| Piranesi | 12 |\n\n> - פריט\n> - עוד', false);
   assert.match(page, /<table dir="rtl">/);
