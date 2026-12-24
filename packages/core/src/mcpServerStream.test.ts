@@ -318,8 +318,9 @@ for (const [first, answered] of [['an answer', true], ['no answer', false]] as c
 }
 
 test('a server that refuses the event stream is asked for it once', LIMIT, async (context) => {
-  const { chat, leave } = await openShop(context, { offersStream: false });
+  const { chat, until, leave } = await openShop(context, { offersStream: false });
   const { source, sent } = await chat();
+  await until(() => getEventListeners(document, 'visibilitychange').length === 0);
   await leave();
   assert.equal(await source.callTool('search', {}), 'Piranesi');
   assert.equal(sent.streams.length, 1);

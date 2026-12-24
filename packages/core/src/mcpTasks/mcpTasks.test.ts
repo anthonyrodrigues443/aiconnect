@@ -189,11 +189,11 @@ test('the wait for a 2025-11-25 task holds the server\'s event stream in a tab t
     assert.deepEqual(sent.filter(({ method }) => method === 'GET').map(({ signal }) => signal?.aborted), [false]);
   };
   const page = new AbortController();
-  const left = source.callTool('report', {}, { callId: 'c1', signal: page.signal });
+  const left = source.callTool('report', {}, { ...CHAT, callId: 'c1', signal: page.signal });
   await waiting(1);
   page.abort(leftPage());
   await assert.rejects(left);
-  const resumed = source.resume('report', 'c1', { signal: pageLeftAtEnd(t) });
+  const resumed = source.resume('report', 'c1', { ...CHAT, signal: pageLeftAtEnd(t) });
   await waiting(2);
   void resumed?.catch(() => {});
 });
@@ -209,7 +209,7 @@ test('a call that starts a 2025-11-25 task waits until the server\'s event strea
   await source.listTools();
   mock.timers.tick(15_000);
   mock.timers.reset();
-  void source.callTool('report', {}, { callId: 'c1', signal: pageLeftAtEnd(t) }).catch(() => {});
+  void source.callTool('report', {}, { ...CHAT, callId: 'c1', signal: pageLeftAtEnd(t) }).catch(() => {});
   await settle();
   assert.equal(server.runs(), 0);
   answered.resolve(quietStream());
