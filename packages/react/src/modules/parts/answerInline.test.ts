@@ -157,13 +157,37 @@ test('a <br> breaks the line inside bold words and a link\'s words, and any othe
   }
 });
 
-test('a long address is cut in its label and kept whole in its link', () => {
+test('a long address label keeps its host, its first segments and its last, and its link the whole address', () => {
   const href = 'https://example.com/sales/2026/modern-and-contemporary-art/lot-118?ref=chat';
   const [run] = inlineRuns(href);
   assert.equal(run.kind === 'link' && run.href, href);
-  assert.deepEqual(run.kind === 'link' && run.runs, [
-    { kind: 'text', text: 'example.com/sales/2026/modern-and-conte…' },
+  assert.deepEqual(run.kind === 'link' && run.runs, [{ kind: 'text', text: 'example.com/sales/2026/…/lot-118' }]);
+});
+
+// The label's text, for an address whose label is drawn as one run.
+const labelText = (href: string): string => {
+  const [run] = inlineRuns(href);
+  assert.ok(run.kind === 'link' && run.runs.length === 1 && run.runs[0].kind === 'text', href);
+  return run.kind === 'link' && run.runs[0].kind === 'text' ? run.runs[0].text : '';
+};
+
+test('an address label keeps the name of its page whole, where it lost the end of the word', () => {
+  const runs = inlineRuns('See https://tensorpass.app/docs/modules/web-components.');
+  assert.deepEqual(runs.map((run) => (run.kind === 'link' ? run.runs : run)), [
+    { kind: 'text', text: 'See ' },
+    [{ kind: 'text', text: 'tensorpass.app/docs/…/web-components' }],
+    { kind: 'text', text: '.' },
   ]);
+});
+
+test('an address label of 40 characters stays whole, and one of 41 is shortened', () => {
+  assert.equal(labelText(`https://example.com/docs/${'b'.repeat(23)}`), `example.com/docs/${'b'.repeat(23)}`);
+  assert.equal(labelText(`https://example.com/docs/${'b'.repeat(24)}`), `example.com/…/${'b'.repeat(24)}`);
+});
+
+test('an address whose host and last segment pass the limit is cut at its end', () => {
+  assert.equal(labelText(`https://example.com/a/${'b'.repeat(40)}`), `example.com/a/${'b'.repeat(25)}…`);
+  assert.equal(labelText(`https://example.com/${'b'.repeat(40)}`), `example.com/${'b'.repeat(27)}…`);
 });
 
 // The runs of an address label: its ASCII text, and each segment in another script drawn apart.
@@ -241,6 +265,11 @@ test('an address and an autolink are links labelled with their address, and a li
 
 test('an address label keeps its host as the browser encodes it', () => {
   assert.deepEqual(labelOf('https://www.аpple.example/menu'), [ascii('xn--pple-43d.example/menu')]);
+});
+
+test('a long address in another script keeps its last segment whole and drawn apart after the …', () => {
+  assert.deepEqual(labelOf('https://shop.example/عروض-الشتاء-الكبرى/2026/كتب-هادئة-للمساء'),
+    [ascii('shop.example/…/'), apart('كتب-هادئة-للمساء')]);
 });
 
 test('a long address in another script is cut between whole characters', () => {

@@ -360,3 +360,14 @@ test('a text format other than text, json_object or json_schema is refused with 
     status: 400, message: 'The field text.format.type of the request is not a text',
   });
 });
+
+test('a json_schema text format without its schema is refused with a 400 that names the field', () => {
+  const schema = { type: 'object', properties: { city: { type: 'string' } } };
+  const refusal = { status: 400, message: 'The field text.format.schema of the request is not an object' };
+  // The last one is the shape of the chat completions API, whose schema sits inside `json_schema`.
+  for (const format of [{}, { schema: null }, { schema: 'city' }, { schema: [] }, { json_schema: { schema } }]) {
+    const body = { input: 'Hi', text: { format: { type: 'json_schema', name: 'city', ...format } } };
+    const read = () => createOpenAiResponses().read(body, new URL('https://api.openai.com/v1/responses'));
+    assert.throws(read, refusal, JSON.stringify(format));
+  }
+});

@@ -56,6 +56,23 @@ test('the Anthropic SDK sends thinking and top_k, and gets its answer without th
   assert.deepEqual(optionsOf(wallet, 0), { maxTokens: 2000, topP: 0.9, stop: ['END'] });
 });
 
+// `speed` asks Anthropic for fast output: the answer is the same, only sooner, as with chat completions' `prediction`.
+test('the Anthropic SDK and the Vercel AI SDK\'s anthropic() send speed, and get their answer', async () => {
+  const wallet = scriptedWallet(...['Dune', 'Dune', 'Dune'].map((text) => textReply(text)));
+  const client = new Anthropic({ apiKey: 'aiwallet', fetch: wallet.fetch, maxRetries: 0 });
+  for (const speed of ['fast', 'standard'] as const) {
+    const message = await client.messages.create({ model: 'x', max_tokens: 300, messages, speed });
+    assert.deepEqual(message.content.map((block) => (block.type === 'text' ? block.text : '')), ['Dune']);
+  }
+  const anthropic = createAnthropic({ apiKey: 'aiwallet', fetch: wallet.fetch });
+  const { text } = await generateText({
+    model: anthropic('claude-sonnet-4-5'), prompt: 'Recommend a novel', maxOutputTokens: 300, maxRetries: 0,
+    providerOptions: { anthropic: { speed: 'fast' } },
+  });
+  assert.equal(text, 'Dune');
+  assert.deepEqual([0, 1, 2].map((index) => optionsOf(wallet, index)), Array(3).fill({ maxTokens: 300 }));
+});
+
 test('Google Gen AI sends safetySettings and the sampling and thinking settings of generationConfig', async () => {
   const wallet = scriptedWallet(textReply('Dune'));
   const client = new GoogleGenAI({ apiKey: 'aiwallet', httpOptions: { fetch: wallet.fetch } });

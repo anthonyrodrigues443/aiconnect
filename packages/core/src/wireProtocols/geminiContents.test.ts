@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { processorTime } from '../processorTime.testing.ts';
 import { WalletRequestError } from '../walletProvider.ts';
 import { geminiContents } from './geminiContents.ts';
 
@@ -386,9 +387,7 @@ test('a calling mode Gemini does not know is refused with a 400 that names it, w
 function fastestRead(contents: unknown[]): number {
   let fastest = Infinity;
   for (let run = 0; run < 5; run += 1) {
-    const started = performance.now();
-    geminiContents.read({ contents }, URL_GENERATE);
-    fastest = Math.min(fastest, performance.now() - started);
+    fastest = Math.min(fastest, processorTime(() => geminiContents.read({ contents }, URL_GENERATE)));
   }
   return fastest;
 }

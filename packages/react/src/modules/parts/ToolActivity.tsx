@@ -1,13 +1,16 @@
 // The tool calls of a turn as they run: a cyan light while the site's tool works, a check once its
 // result is back, and the arguments the visitor's AI chose, so the visitor sees what was searched. A tool
 // still working when the answer ended gets a grey light that holds still: since Stop ends the answer without
-// waiting for the tool, its result never comes. The tools the site keeps out of `visibleTools` run without a line.
+// waiting for the tool, its result never comes. So does a call that reads as interrupted, whose answer was lost: an
+// order that may have gone through never says it failed. The tools the site keeps out of `visibleTools` run without a
+// line.
 // In a chat with `approval`, a call that waits for the visitor, was declined, expired or was blocked shows its
 // approval card in place of its line (ApprovalCard.tsx), whatever `visibleTools` says, and a call the visitor
 // approved says so on its line.
 
 import { isToolError } from '@tensorpass/aiconnect';
 import type { ToolActivity as Activity } from '../../useAiChat.ts';
+import { INTERRUPTED_RESULT } from '../../interruptedCalls.ts';
 import { useModuleCopy } from '../../ModuleCopyContext.ts';
 import { ApprovalCard } from './ApprovalCard.tsx';
 import type { ApprovalDetails } from './ApprovalCard.tsx';
@@ -20,6 +23,9 @@ const SUMMARY_LENGTH = 60;
 function statusOf({ result }: Activity, live: boolean): ToolStatus {
   if (result === null) {
     return live ? 'running' : 'stopped';
+  }
+  if (result === INTERRUPTED_RESULT) {
+    return 'stopped';
   }
   return isToolError(result) ? 'failed' : 'done';
 }

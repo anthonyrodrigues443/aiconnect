@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { processorTime } from '../processorTime.testing.ts';
 import { checkToolResult, emails, leadsToSitePage, linkAllowed, validateAnswer } from './answerGuard.ts';
 import type { AnswerContext } from './answerGuard.ts';
 import { toolResultEnvelope } from './envelopes.ts';
@@ -328,11 +329,8 @@ test('an address glued to a long run or to an allowed address is stopped', () =>
 // The median time of a check of `text`, after one check that compiles the code.
 function checkTime(text: string): number {
   validateAnswer(text, SITE);
-  const times = Array.from({ length: 21 }, () => {
-    const started = performance.now();
-    validateAnswer(text, { ...SITE, partial: true });
-    return performance.now() - started;
-  });
+  const check = () => validateAnswer(text, { ...SITE, partial: true });
+  const times = Array.from({ length: 21 }, () => processorTime(check));
   return times.sort((a, b) => a - b)[10];
 }
 
@@ -356,7 +354,7 @@ test('a 16k character run of addresses that never end costs no more than a short
 
 // Each of these read a stretch to the run's end from each of its characters: `<a` repeated 53 ms for one check of
 // a 16k run, `![` 67 ms, and a link ending in a run of dots or other sentence punctuation 111 ms. Read once, each
-// takes 0.2 ms or less on a quiet machine, and the bound leaves room for a busy one.
+// takes 0.2 ms or less, and the bound leaves room for a slower processor.
 test('a check of a 16k run of tag openings, image openings or sentence punctuation reads it once', () => {
   for (const run of ['<a'.repeat(8000), '!['.repeat(8000), `https://x.example/${'.'.repeat(16_000)}a`,
     `www.${'.'.repeat(16_000)}a`, `https://x.example/${',;:!?'.repeat(3200)}a`]) {

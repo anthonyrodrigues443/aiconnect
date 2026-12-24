@@ -139,6 +139,16 @@ export function objectField<T>(value: T | null | undefined, field: string): T | 
   return value;
 }
 
+// The object a field must hold, where a missing one is refused too: a `json_schema` format without its schema read as
+// plain JSON, and the app got a 200 in a shape it did not ask for.
+export function requiredObject<T>(value: T | null | undefined, field: string): T {
+  const object = objectField(value, field);
+  if (object === undefined) {
+    throw invalidField(field, 'an object');
+  }
+  return object;
+}
+
 // A tool choice that names no tool: the mode a list of allowed tools comes with.
 export type ToolMode = Extract<ToolChoice, string>;
 

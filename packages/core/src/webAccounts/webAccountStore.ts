@@ -4,6 +4,14 @@
 // private window with storage blocked, keeps the credential for the page's life only. Beside it, under its own
 // key, the store keeps whether the visitor picked the web account to answer the site while the wallet can answer
 // it too (client.ts), and signing out forgets that choice with the credential.
+//
+// The credential is stored with the id of the sign in that stored it, a random token that tells one sign in from the
+// next one to the same account, which the conversations a tab keeps are written with (savedConversation.ts of the
+// React package). It derives from no key or token, so it reveals nothing of the credential. A TensorPass renewal keeps
+// it, and each new sign in draws another. A credential stored before sign ins had an id gets one the first time a page
+// reads it, written back so every tab reads the same one.
+
+import { randomToken } from './pkce.ts';
 
 export type WebAccountId = 'tensorpass' | 'openrouter';
 
@@ -23,6 +31,13 @@ export interface TensorPassCredential {
 }
 
 export type WebCredential = OpenRouterCredential | TensorPassCredential;
+
+// A credential as the store holds it: with the id of the sign in that stored it, which a credential stored before
+// sign ins had an id lacks until it is read.
+interface Held {
+  credential: WebCredential;
+  signInId?: string;
+}
 
 export interface KeyValueStorage {
   getItem(key: string): string | null;
@@ -56,13 +71,19 @@ function identityOf(credential: WebCredential): string {
   return credential.account === 'openrouter' ? `openrouter:${credential.key}` : `tensorpass:${credential.refreshToken}`;
 }
 
-function parsed(raw: string): WebCredential | null {
+function parsed(raw: string): Held | null {
   try {
-    return credentialOf(JSON.parse(raw));
+    const value: unknown = JSON.parse(raw);
+    const credential = credentialOf(value);
+    const { signInId } = value as { signInId?: unknown };
+    return credential && { credential, ...(isText(signInId) ? { signInId } : {}) };
   } catch {
     return null;
   }
 }
+
+// The id of a new sign in: 16 random bytes.
+const newSignInId = () => randomToken(16);
 
 // Reading `localStorage` itself throws where the browser blocks storage. A server render has none.
 function pageStorage(): KeyValueStorage | null {
@@ -77,7 +98,7 @@ function pageStorage(): KeyValueStorage | null {
 }
 
 export class WebAccountStore {
-  private memory: WebCredential | null = null;
+  private memory: Held | null = null;
   private memoryChosen = false;
   // Set once the browser refuses storage: the credential then lives in this page alone.
   private memoryOnly: boolean;
@@ -89,6 +110,35 @@ export class WebAccountStore {
   }
 
   read(): WebCredential | null {
+    return this.held()?.credential ?? null;
+  }
+
+  // The id of the sign in that stored the credential, or null with none. A credential stored before sign ins had an
+  // id gets one now, which every later read gives.
+  signInId(): string | null {
+    const held = this.held();
+    if (!held) {
+      return null;
+    }
+    if (held.signInId) {
+      return held.signInId;
+    }
+    const signInId = newSignInId();
+    this.write({ credential: held.credential, signInId });
+    return signInId;
+  }
+
+  // Stores the credential of a new sign in, under an id of its own.
+  save(credential: WebCredential): void {
+    this.write({ credential, signInId: newSignInId() });
+  }
+
+  // Stores the renewed credential of the sign in held, under that sign in's id.
+  renew(credential: WebCredential): void {
+    this.write({ credential, signInId: this.signInId() ?? newSignInId() });
+  }
+
+  private held(): Held | null {
     if (this.memoryOnly || !this.storage) {
       return this.memory;
     }
@@ -101,13 +151,13 @@ export class WebAccountStore {
     }
   }
 
-  save(credential: WebCredential): void {
-    this.memory = credential;
+  private write(held: Held): void {
+    this.memory = held;
     if (this.memoryOnly || !this.storage) {
       return;
     }
     try {
-      this.storage.setItem(WEB_ACCOUNT_KEY, JSON.stringify(credential));
+      this.storage.setItem(WEB_ACCOUNT_KEY, JSON.stringify({ ...held.credential, signInId: held.signInId }));
     } catch {
       this.memoryOnly = true;
     }

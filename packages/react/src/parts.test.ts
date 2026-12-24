@@ -12,6 +12,7 @@ import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AiConnect } from '@tensorpass/aiconnect';
+import { INTERRUPTED_RESULT } from './interruptedCalls.ts';
 import { builtInModuleMessages } from './moduleMessages.ts';
 import type { PartsProviderProps } from './parts.ts';
 import type { Locale } from './pickerMessages.ts';
@@ -135,6 +136,19 @@ test('a tool still working when the visitor stopped the answer shows as stopped,
     locale: 'en', children: createElement(parts.ToolActivityList, { tools: turn.tools }),
   }));
   assert.ok(hostList.includes('data-status="running"'), hostList);
+});
+
+test('a call whose outcome is unknown shows as stopped, and only a call that failed says so', () => {
+  const call = { id: 'o1', name: 'place_order', arguments: { title: 'Piranesi' } };
+  const draw = (result: string) => renderToStaticMarkup(createElement(parts.PartsProvider, {
+    locale: 'en', children: createElement(parts.ToolActivityList, { tools: [{ call, result }] }),
+  }));
+  const { toolFailed, toolStopped } = builtInModuleMessages.en;
+  const unknown = draw(INTERRUPTED_RESULT);
+  assert.ok(unknown.includes('data-status="stopped"') && unknown.includes(toolStopped), unknown);
+  assert.ok(!unknown.includes(toolFailed), unknown);
+  const failed = draw('Tool error: Give a title');
+  assert.ok(failed.includes('data-status="failed"') && failed.includes(toolFailed), failed);
 });
 
 test('a divider in the answer is drawn as a line, with the caret after it while the answer streams', () => {

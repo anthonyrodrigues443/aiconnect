@@ -166,3 +166,27 @@ test('a response format other than text, json_object or json_schema is refused w
     status: 400, message: 'The field response_format.type of the request is not a text',
   });
 });
+
+test('a json_schema response format without its json_schema object is refused with a 400 that names the field', () => {
+  const messages = [{ role: 'user', content: 'Hi' }];
+  const formatOf = (format: Record<string, unknown>) => (
+    openAiChat.read({ messages, response_format: { type: 'json_schema', ...format } }, URL_CHAT)
+      .request.options?.responseFormat
+  );
+  const schema = { type: 'object', properties: { city: { type: 'string' } } };
+  const refused: [Record<string, unknown>, string][] = [
+    [{}, 'response_format.json_schema'],
+    // The shape of the Responses API, whose schema sits beside the type.
+    [{ name: 'city', schema }, 'response_format.json_schema'],
+    [{ json_schema: null }, 'response_format.json_schema'],
+    [{ json_schema: 'city' }, 'response_format.json_schema'],
+    [{ json_schema: [schema] }, 'response_format.json_schema'],
+    [{ json_schema: { name: 'city', schema: 'city' } }, 'response_format.json_schema.schema'],
+  ];
+  for (const [format, field] of refused) {
+    const refusal = { status: 400, message: `The field ${field} of the request is not an object` };
+    assert.throws(() => formatOf(format), refusal, JSON.stringify(format));
+  }
+  // OpenAI's chat completions leave `schema` optional inside `json_schema`.
+  assert.deepEqual(formatOf({ json_schema: { name: 'city' } }), { type: 'json', name: 'city' });
+});

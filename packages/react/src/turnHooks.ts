@@ -39,9 +39,9 @@ function withoutWords(answer: string, { words, opened }: StreamedWords): string 
 // words the model writes after a tool call start a paragraph of their own: `appendAnswer` joins them after
 // the same tool calls as the answer guard does, so the guard reads the answer as the turn shows it. A run's first
 // words open one too, since a run that continues a turn answers the results it ends on. A call the visitor approved
-// on a card keeps its activity, which the card opened. The words since the last answer the conversation saved belong
-// to an answer it does not hold: once a run that fails or stops kept a message, its turn loses them, and shows what
-// the model reads.
+// on a card keeps its activity, which the card opened, and a call that starts writes itself into its activity, so the
+// row shows the call that runs. The words since the last answer the conversation saved belong to an answer it does not
+// hold: once a run that fails or stops kept a message, its turn loses them, and shows what the model reads.
 export function lastTurnHooks(updateTurn: UpdateTurn, guard: ChatGuard): TurnHooks {
   let newStep = true;
   let unsettled: StreamedWords[] = [];
@@ -76,7 +76,7 @@ export function lastTurnHooks(updateTurn: UpdateTurn, guard: ChatGuard): TurnHoo
     },
     onToolCall: (call) => {
       callShown();
-      updateTurn((turn) => withActivity(turn, call, (activity) => ({ ...activity, result: null }),
+      updateTurn((turn) => withActivity(turn, call, (activity) => ({ ...activity, call, result: null }),
         guard.toolVisible(call.name)));
     },
     onToolResult: (call, result) => updateTurn((turn) => ({

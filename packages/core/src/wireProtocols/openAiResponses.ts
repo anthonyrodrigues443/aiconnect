@@ -25,8 +25,8 @@ import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
   EMPTY_PARAMETERS, LOGPROBS, allowedToolUse, declaredToolChoice, errorType, filePart, invalidField, objectList,
-  optionalText, refuseUnlistedFields, requestToolArguments, toolMode, toolNameOf, toolResultContent, unsupported,
-  userContent,
+  optionalText, refuseUnlistedFields, requestToolArguments, requiredObject, toolMode, toolNameOf, toolResultContent,
+  unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, RequestFields, StreamError, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -303,7 +303,8 @@ function readFormat(format: NonNullable<ResponsesBody['text']>['format']): Respo
     return { type: 'json' };
   }
   if (format.type === 'json_schema') {
-    return { type: 'json', name: format.name, schema: format.schema, strict: format.strict };
+    const schema = requiredObject(format.schema, 'text.format.schema');
+    return { type: 'json', name: format.name, schema, strict: format.strict };
   }
   throw unsupported(`the ${format.type} response format`);
 }

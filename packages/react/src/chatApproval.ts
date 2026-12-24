@@ -34,7 +34,9 @@ export interface ToolApproval {
 
 export type UpdateTurn = (change: (turn: ChatTurn) => ChatTurn) => void;
 
-// The turn with the call's activity changed, or added at the end of its tools when the turn has none for it yet.
+// The turn with the call's activity changed, or added at the end of its tools when the turn has none for it yet. The
+// activity of a call is the one with its id: each call of an answer gets an id that no other call of the conversation
+// and no call the chat shows holds (runRecord.ts), so a call never takes the activity of another.
 export function withActivity(turn: ChatTurn, call: ToolCall, change: (activity: ToolActivity) => ToolActivity,
   visible: boolean): ChatTurn {
   const known = turn.tools.some((activity) => activity.call.id === call.id);
@@ -57,10 +59,12 @@ export interface RunApprovalOptions {
   keepBlock: (call: ToolCall, reason: string) => void;
 }
 
+// The card of a call that waits for the visitor, which draws the call its `decide` settles.
 function pendingCard(request: ApprovalRequest, decide: (answer: ApprovalAnswer) => void) {
   const { step = 'approve', factor } = request;
   return (activity: ToolActivity): ToolActivity => ({
     ...activity,
+    call: request.call,
     approval: {
       status: 'pending', title: request.tool.title, offersKind: request.reason === 'mode', fellBack: request.fellBack,
       ...(step === 'verify' ? { step, factor } : {}),

@@ -17,8 +17,9 @@ import type { WalletRequestError } from '../walletProvider.ts';
 import type { EventWriter } from './eventStream.ts';
 import type { WalletAnswer } from './walletAnswer.ts';
 import {
-  EMPTY_PARAMETERS, LOGPROBS, allowedToolUse, declaredToolChoice, errorType, filePart, invalidField, objectList,
-  optionalText, refuseUnlistedFields, requestToolArguments, toolMode, toolNameOf, unsupported, userContent,
+  EMPTY_PARAMETERS, LOGPROBS, allowedToolUse, declaredToolChoice, errorType, filePart, invalidField, objectField,
+  objectList, optionalText, refuseUnlistedFields, requestToolArguments, requiredObject, toolMode, toolNameOf,
+  unsupported, userContent,
 } from './wireProtocol.ts';
 import type { AnswerContext, RequestFields, ToolUse, WireProtocol, WireRequest } from './wireProtocol.ts';
 
@@ -258,7 +259,10 @@ function readFormat(format?: WireFormat): ResponseFormat | undefined {
     return { type: 'json' };
   }
   if (format.type === 'json_schema') {
-    return { type: 'json', ...format.json_schema };
+    const jsonSchema = requiredObject(format.json_schema, 'response_format.json_schema');
+    // OpenAI leaves the schema inside it optional, so one left out stays accepted.
+    objectField(jsonSchema.schema, 'response_format.json_schema.schema');
+    return { type: 'json', ...jsonSchema };
   }
   throw unsupported(`the ${format.type} response format`);
 }

@@ -194,6 +194,25 @@ test('a tool call cut at the token limit is left out of the answer, which ends o
     assert.equal(calls.length, 1);
   });
 
+test('an answer the provider\'s filter stopped runs none of its tool calls and ends with the filter as reason',
+  async () => {
+    // The first call is whole. The filter stopped the second one before its arguments, which would read as {}.
+    const search = (index: number, args: string) => {
+      const call = { index, id: `call_${index}`, function: { name: 'search', arguments: args } };
+      return { choices: [{ delta: { tool_calls: [call] } }] };
+    };
+    const filtered = [
+      search(0, '{"q":"calm"}'), search(1, ''), { choices: [{ delta: {}, finish_reason: 'content_filter' }] },
+    ];
+    const tools = searchTools();
+    const { fetch, calls } = played([stream(filtered), stream(TEXT_ANSWER)]);
+    await assert.rejects(runConversation({
+      session: webSession(config(fetch)), tools, messages: [{ role: 'user', content: 'A calm book' }],
+    }), { ...INTERRUPTED, message: 'The answer ended without any text, with the finish reason contentFilter' });
+    assert.deepEqual(tools.ran, []);
+    assert.equal(calls.length, 1);
+  });
+
 test('a tool call whose arguments are not a JSON object is not run, and the answer stops as interrupted', async () => {
   for (const args of ['{"q":"ca', '["calm"]']) {
     const written = { index: 0, id: 'call_1', function: { name: 'search', arguments: args } };
